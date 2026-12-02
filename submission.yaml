@@ -1,11 +1,13 @@
 name: ple-harness
-# Dev: DeepSeek V4.1 Flash qua API cá nhân. Trước khi nộp đổi sang một model google-cloud/<id>.
-model_api: openai-compatible/deepseek-flash
-model_base_url: https://api.deepseek.com/v1
+# Dev: GLM 5.3 Flash qua API cá nhân (OpenAI-compatible). Trước khi nộp đổi sang một model google-cloud/<id>.
+model_api: openai-compatible/zai-org/glm-5.3-flash
+model_base_url: https://api-sf1-cdn.deploy.com/api/v1
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   REASONING_EFFORT: "high"
+  # The endpoint's max_tokens for this model is 16384 (serve.py default is 32000).
+  MAX_OUTPUT_TOKENS: "16384"
   COMPACT_AT_TOKENS: "150000"
