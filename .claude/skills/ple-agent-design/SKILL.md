@@ -117,7 +117,7 @@ async def view_page(session, path, page=0, dpi=110):
 
 - Use the OpenAI-compatible endpoint (`OPENAI_BASE_URL`, `MODEL_NAME`) for every model. Gate model-specific details on `MODEL_NAME`: effort names, cache marks, max output tokens, context window, and vision support.
 - Run the same commit on at least two models from different families, for example DeepSeek V4.1 Flash plus GLM 5.3 Flash, or one sponsored model. Record which harness changes help all models and which help only one.
-- The final `model_api` must be one of the 8 `google-cloud/<id>` models, and the code must support its API format. Test a few tasks on it before submitting.
+- The final `model_api` must be one of the current `google-cloud/<id>` models (11 as of 2026-12-02; the list is in `ple/docs/models.md`, run `uv run python -m kit models` on the VM), and the code must support its API format. Test a few tasks on it before submitting.
 
 ## 9. Development workflow
 

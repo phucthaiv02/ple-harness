@@ -32,6 +32,10 @@ Conventions for `ple-harness`:
 - **Repo size:** the repository including `.git` history must stay under 1 GiB, and `artifacts/` can be up to 512 MiB. So always pass `--no-export` during experiments, and commit `artifacts/` only for the final run on `main`. If it was committed several times, squash the history before submitting.
 - **Never put any of these in this repo:** notebook files, run folders, dev task files, or keys. The repo becomes public, and the build bundles every tracked file.
 
+## Laptop vs VM (hard rule for this project)
+
+**The laptop only edits code** (read, edit, git). **Every run happens on the VM** (Ubuntu 24.04, `~/ADK`): unit tests, `kit check`, `eval/run.py`, task downloads, installs, Docker. Anything that needs running is written as a script in `ple-lab-notebook/vm/` and the user runs it there (see `ple-lab-notebook/vm/README.md`). Code written on the laptop is untested until a VM run says otherwise; mark uncertain library calls with `# VERIFY ON VM:`.
+
 ## 0. Source of truth (check first in every new session)
 
 1. **Kaggle official pages win**: Overview, Evaluation, Rules, and host/Kaggle-staff replies in Discussion. Re-read them (Claude in Chrome or WebFetch) at the start of each work session and after any long break, because hosts update them (the Evaluation tab was already updated once).
@@ -56,7 +60,7 @@ cp -r ple/sample_submissions/<sample>/. ple-harness/
   - **Native providers:** `openai/`, `anthropic/` or `gemini/<model>`, with the key in `local.env`.
   - **Self-served model:** Ollama, vLLM, SGLang or llama.cpp, with tool-call parsing enabled and the Caddy auth gate in front. Pass `--model-base-url http://localhost:8090/v1`. On Linux the server must listen on `0.0.0.0`. See `docs/local-models.md`.
   - **Sponsored models on own GCP:** `kit/model_proxy/start.sh` (billed to the user's own project). The default judge through the proxy is Claude Opus 5.5, so set `JUDGE_MODEL` to a cheap model to avoid surprise cost.
-- **Before submitting,** switch `model_api` to one of the 8 `google-cloud/<id>` models. Test 2–3 tasks on it so the harness matches its API format.
+- **Before submitting,** switch `model_api` to one of the current `google-cloud/<id>` models (11 as of 2026-12-02; the list is in `ple/docs/models.md`, do not hard-code it here). Test 2–3 tasks on it so the harness matches its API format.
 - **Data rule:** the competition data is for competition use only. Do not send dev task files to an API whose terms allow training on inputs until a host confirms that is allowed (this question is open on the forum). Check each provider's data terms.
 
 ## 2. Inner loop (run from `ple/`)
