@@ -11,3 +11,5 @@ env:
   # The endpoint's max_tokens for this model is 16384 (serve.py default is 32000).
   MAX_OUTPUT_TOKENS: "16384"
   COMPACT_AT_TOKENS: "150000"
+  # GLM 5.3 Flash accepts images (user-confirmed), so view_page is available when HARNESS_TOOLS=on.
+  VISION: "on"
