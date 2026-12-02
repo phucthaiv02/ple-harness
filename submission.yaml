@@ -8,8 +8,9 @@ install: >-
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   REASONING_EFFORT: "high"
-  # The endpoint's max_tokens for this model is 16384 (serve.py default is 32000).
-  MAX_OUTPUT_TOKENS: "16384"
+  # Probed 2026-12-02: the endpoint accepts max_tokens up to ~1M (context-bound), so this is our choice.
+  # GLM counts thinking tokens as output, 16384 would cut high-effort turns short.
+  MAX_OUTPUT_TOKENS: "65536"
   COMPACT_AT_TOKENS: "150000"
   # GLM 5.3 Flash accepts images (user-confirmed), so view_page is available when HARNESS_TOOLS=on.
   VISION: "on"
