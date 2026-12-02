@@ -1,2 +1,8 @@
 openai==3.26.1
 websockets==15.0.1
+# Harness-side tools (harness_tools.py). Ranges, not pins: versions were not checked on the VM.
+# VERIFY ON VM: they install on Python 3.12 and `import pypdfium2, PIL, ezdxf, openpyxl` works.
+pypdfium2>=4.30,<6
+pillow>=11
+ezdxf>=1.3
+openpyxl>=3.1
