@@ -59,6 +59,14 @@ RESPONSES_ONLY = re.compile(
 # (marked()); other models cache on their own.
 CACHE_MARK = "claude" in MODEL.lower()
 COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "150000"))
+# Harness-side tools (harness_tools.py): off by default so the baseline is
+# unchanged. VISION=on also offers view_page, for models that accept images.
+HARNESS_TOOLS = os.environ.get("HARNESS_TOOLS", "off").lower() == "on"
+VISION = os.environ.get("VISION", "off").lower() == "on"
+# newest page images kept in the conversation; older ones become a note
+KEEP_IMAGES = int(os.environ.get("KEEP_IMAGES", "3"))
+# characters one image counts for in estimate_prompt_tokens (about 1500 tokens)
+IMAGE_CHARS = 6000
 TOOL_RESULT_CHARS = 30_000
 # MCP tools are offered as functions up to this many characters of JSON in all
 DIRECT_MCP_CHARS = 40_000
@@ -145,6 +153,14 @@ container, so they are real files of that format.
 
 When the work is done, answer without calling a tool: a short summary of what you delivered (the path of each file) \
 and the key results. That answer is graded together with your files."""
+
+TOOLS_NOTE = """
+
+You also have tools that read files for you, which are cheaper and more exact than reading raw bytes: inventory (list \
+the files), pdf_text, dxf_summary, ifc_check and xlsx_dump{view}. Prefer them to bash one-liners when a file is a PDF, \
+DXF, IFC or Excel workbook. Before you finish, call check_deliverables with every path the task requires."""
+
+TOOLS_NOTE_VIEW = ", view_page (look at a PDF page as an image)"
 
 MCP_DIRECT = """
 
@@ -819,6 +835,17 @@ class Agent:
     # whether calls go to the Responses API rather than Chat Completions
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
+    # harness-side tools; None when HARNESS_TOOLS is off or the import fails
+    self.toolbox: Any = None
+    self.toolbox_error = ""
+    if HARNESS_TOOLS:
+      try:
+        import harness_tools  # pylint: disable=g-import-not-at-top
+
+        self.toolbox = harness_tools.ToolBox(session, self.path, VISION)
+        self.tools += self.toolbox.definitions()
+      except ImportError as exc:  # a missing library must not stop the task
+        self.toolbox_error = f"{type(exc).__name__}: {exc}"
 
   async def run(self) -> str:
     """Runs the agent tool-calling loop until the task is complete.
@@ -826,6 +853,12 @@ class Agent:
     Returns:
       The final summary message produced by the agent.
     """
+    await self.session.log(
+        f"config: HARNESS_TOOLS={'on' if self.toolbox else 'off'}"
+        f" VISION={'on' if VISION else 'off'} EFFORT={EFFORT}"
+        f" COMPACT_AT_TOKENS={COMPACT_AT_TOKENS} model={MODEL}"
+        + (f" toolbox_error={self.toolbox_error}" if self.toolbox_error else "")
+    )
     mcp = await self.connect_mcp()
     left = self.session.time_left()
     # time kept for the final summary: FINISH_MARGIN_SEC, or a quarter of a
@@ -842,6 +875,11 @@ class Agent:
                 workdir=self.session.workdir,
                 mcp=mcp,
                 minutes=int(left / 60) if left else "unlimited",
+            )
+            + (
+                TOOLS_NOTE.format(view=TOOLS_NOTE_VIEW if VISION else "")
+                if self.toolbox
+                else ""
             ),
         },
         {"role": "user", "content": self.session.instruction},
@@ -913,6 +951,7 @@ class Agent:
       left = self.session.time_left()
       if left is not None:
         self.messages[-1]["content"] += f"\n[{int(left // 60)} minutes left]"
+      self.attach_images()
       if self.prompt_tokens > self.compact_at():
         await self.compact()
 
@@ -1301,13 +1340,50 @@ class Agent:
     Returns:
       Estimated number of tokens in `self.messages`.
     """
-    return (
-        sum(
-            len(json.dumps({k: v for k, v in m.items() if k != "output_items"}))
-            for m in self.messages
-        )
-        // 4
-    )
+    return sum(self.message_chars(m) for m in self.messages) // 4
+
+  @staticmethod
+  def message_chars(m: dict[str, Any]) -> int:
+    """JSON length of a message, counting each image as IMAGE_CHARS.
+
+    An image's base64 data URI is far longer than the tokens the model charges
+    for it, so counting it as text would trigger compaction too early.
+    """
+    size = len(json.dumps({k: v for k, v in m.items() if k != "output_items"}))
+    content = m.get("content")
+    if isinstance(content, list):
+      for part in content:
+        if isinstance(part, dict) and part.get("type") == "image_url":
+          url = (part.get("image_url") or {}).get("url") or ""
+          size += IMAGE_CHARS - len(url)
+    return size
+
+  def attach_images(self) -> None:
+    """Sends page images a tool produced as one user message after its results.
+
+    Tool results are text in Chat Completions, so an image goes in the user
+    message that follows them. Only the newest KEEP_IMAGES images stay; older
+    ones are replaced by a note, to bound context and cost.
+    """
+    if not self.toolbox or not self.toolbox.images:
+      return
+    uris, self.toolbox.images = self.toolbox.images, []
+    # VERIFY ON VM: the declared model accepts image_url parts in a user message
+    # (send one test image first). The Responses API path (GPT-6) would need
+    # input_image parts instead; not handled here.
+    self.messages.append({
+        "role": "user",
+        "content": [{"type": "text", "text": "Page image(s) you asked to see:"}]
+        + [{"type": "image_url", "image_url": {"url": u}} for u in uris],
+    })
+    seen = 0
+    for m in reversed(self.messages):
+      if isinstance(m.get("content"), list) and any(
+          p.get("type") == "image_url" for p in m["content"]
+      ):
+        seen += len([p for p in m["content"] if p.get("type") == "image_url"])
+        if seen > KEEP_IMAGES and m is not self.messages[-1]:
+          m["content"] = "[an earlier page image was removed to save context]"
 
   async def stream(
       self,
@@ -1520,6 +1596,8 @@ class Agent:
         return clip(await server.call(t["name"], args))
       if name == "mcp_find":
         return self.find_mcp(str(args.get("query", "")))
+      if self.toolbox and name in self.toolbox.names:
+        return clip(await self.toolbox.call(name, args))
       handler = {
           "bash": self.bash,
           "read_file": self.read_file,
