@@ -29,7 +29,7 @@ class PassedTests(unittest.TestCase):
 
 class NextStepTests(unittest.TestCase):
 
-  def step(self, verifying, answer="done", done=0, max_rounds=2, left=7200.0, min_left=2700.0):
+  def step(self, verifying, answer="done", done=0, max_rounds=2, left: float | None = 7200.0, min_left=2700.0):
     return hv.next_step(verifying, answer, done, max_rounds, left, min_left)
 
   def test_first_answer_starts_review(self):

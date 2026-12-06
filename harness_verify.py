@@ -48,7 +48,7 @@ your fixes) or `VERIFY RESULT: ISSUES REMAIN: <list>`."""
 TOOL_HINT = " (call check_deliverables with every required path)"
 
 
-def build_prompt(minutes: int, has_tools: bool) -> str:
+def build_prompt(minutes: float, has_tools: bool) -> str:
   """The reviewer prompt, with the minutes left and the tool hint filled in."""
   return VERIFY_PROMPT.format(
       minutes=max(1, int(minutes)),
