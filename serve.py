@@ -63,6 +63,15 @@ COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "150000"))
 # unchanged. VISION=on also offers view_page, for models that accept images.
 HARNESS_TOOLS = os.environ.get("HARNESS_TOOLS", "off").lower() == "on"
 VISION = os.environ.get("VISION", "off").lower() == "on"
+# Forced verification rounds before the agent may finish (harness_verify.py).
+# Off by default so the baseline is unchanged. A round starts only while at
+# least VERIFY_MIN_LEFT_MIN minutes of the task remain.
+VERIFY = os.environ.get("VERIFY", "off").lower() == "on"
+VERIFY_ROUNDS = int(os.environ.get("VERIFY_ROUNDS", "2"))
+VERIFY_MIN_LEFT_MIN = int(os.environ.get("VERIFY_MIN_LEFT_MIN", "45"))
+SUMMARY_AFTER_REVIEW = """The review is finished. Now answer without calling a tool: a short summary of what you \
+delivered (the path of each file), the key results, and the assumptions and limitations that remain. Do not include the \
+review table."""
 # newest page images kept in the conversation; older ones become a note
 KEEP_IMAGES = int(os.environ.get("KEEP_IMAGES", "3"))
 # characters one image counts for in estimate_prompt_tokens (about 1500 tokens)
@@ -835,6 +844,20 @@ class Agent:
     # whether calls go to the Responses API rather than Chat Completions
     self.responses = MODEL.lower().startswith(RESPONSES_MODELS)
     self.finish_margin = FINISH_MARGIN_SEC
+    # verification rounds (harness_verify.py): state is None, "reviewing" or
+    # "summarizing"; answer_before_review is the agent's own final answer
+    self.verify_state: str | None = None
+    self.verify_rounds = 0
+    self.answer_before_review = ""
+    self.verify_mod: Any = None
+    self.verify_error = ""
+    if VERIFY and VERIFY_ROUNDS > 0:
+      try:
+        import harness_verify  # pylint: disable=g-import-not-at-top
+
+        self.verify_mod = harness_verify
+      except ImportError as exc:
+        self.verify_error = f"{type(exc).__name__}: {exc}"
     # harness-side tools; None when HARNESS_TOOLS is off or the import fails
     self.toolbox: Any = None
     self.toolbox_error = ""
@@ -855,9 +878,11 @@ class Agent:
     """
     await self.session.log(
         f"config: HARNESS_TOOLS={'on' if self.toolbox else 'off'}"
+        f" VERIFY={'on' if self.verify_mod else 'off'}x{VERIFY_ROUNDS}"
         f" VISION={'on' if VISION else 'off'} EFFORT={EFFORT}"
         f" COMPACT_AT_TOKENS={COMPACT_AT_TOKENS} model={MODEL}"
         + (f" toolbox_error={self.toolbox_error}" if self.toolbox_error else "")
+        + (f" verify_error={self.verify_error}" if self.verify_error else "")
     )
     mcp = await self.connect_mcp()
     left = self.session.time_left()
@@ -923,6 +948,55 @@ class Agent:
           })
           continue
         if visible(reply.text) or nudges >= 2:
+          if self.verify_state == "summarizing" or not self.verify_mod:
+            return text or self.session.final_message
+          step = self.verify_mod.next_step(
+              self.verify_state == "reviewing",
+              text,
+              self.verify_rounds,
+              VERIFY_ROUNDS,
+              self.session.time_left(),
+              VERIFY_MIN_LEFT_MIN * 60,
+          )
+          if step == "verify":
+            if self.verify_state is None:
+              self.answer_before_review = text or self.session.final_message
+            else:
+              await self.session.log(
+                  f"verify: round {self.verify_rounds} result="
+                  f"{'PASS' if self.verify_mod.passed(text) else 'ISSUES'}"
+              )
+            self.verify_rounds += 1
+            self.verify_state = "reviewing"
+            left = self.session.time_left()
+            await self.session.log(
+                f"verify: round {self.verify_rounds} start, minutes left"
+                f" {int(left // 60) if left is not None else 'unlimited'}"
+            )
+            self.messages.append({
+                "role": "user",
+                "content": self.verify_mod.build_prompt(
+                    left / 60 if left is not None else 60,
+                    bool(self.toolbox),
+                ),
+            })
+            nudges, head = 0, ""
+            continue
+          if self.verify_state == "reviewing":
+            await self.session.log(
+                f"verify: round {self.verify_rounds} result="
+                f"{'PASS' if self.verify_mod.passed(text) else 'ISSUES'};"
+                " asking for the final summary"
+            )
+            # the review table is not the final message: ask for a summary and
+            # keep the agent's own earlier answer as the fallback
+            self.verify_state = "summarizing"
+            self.session.final_message = self.answer_before_review
+            self.messages.append(
+                {"role": "user", "content": SUMMARY_AFTER_REVIEW}
+            )
+            nudges, head = 0, ""
+            continue
           return text or self.session.final_message
         nudges += 1  # only consecutive empty turns end the run
         self.messages.append({
